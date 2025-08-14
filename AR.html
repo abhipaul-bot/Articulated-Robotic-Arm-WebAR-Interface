@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>WebAR Robotic Arm Control</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no"/>
+  <!-- A-Frame + AR.js (marker-based) -->
+  <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/gh/AR-js-org/AR.js/aframe/build/aframe-ar.min.js"></script>
+  <style>
+    body, html { margin:0; padding:0; overflow:hidden; background:#000; }
+    .panel {
+      position: fixed; left: 0; right: 0; bottom: 0;
+      background: rgba(15, 15, 20, 0.88); color: #fff;
+      font: 14px/1.2 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      padding: 10px 12px; backdrop-filter: blur(6px);
+    }
+    .row { display: grid; grid-template-columns: 64px 1fr 58px; gap: 10px; align-items: center; margin: 6px 0; }
+    label { white-space: nowrap; opacity: .9; }
+    input[type="range"] { width: 100%; }
+    .ipbar { position: fixed; top: 8px; left: 8px; right: 8px; display:flex; gap:8px; }
+    .ipbar input { flex:1; padding:8px; border-radius:8px; border:none; outline: none; }
+    .btn { padding: 8px 10px; border-radius:8px; background:#1e88e5; color:#fff; border:none; }
+    .status { font-size: 12px; opacity:.8; margin-left:8px; }
+  </style>
+</head>
+<body>
+  <!-- IP bar -->
+  <div class="ipbar">
+    <input id="espIp" placeholder="ESP32 IP (e.g. 192.168.1.42)" />
+    <button class="btn" id="saveIp">Save</button>
+    <span class="status" id="status">not connected</span>
+  </div>
+
+  <!-- AR Scene: uses the default 'hiro' marker -->
+  <a-scene
+    embedded
+    vr-mode-ui="enabled: false"
+    renderer="precision: mediump; antialias: true"
+    arjs="sourceType: webcam; detectionMode: mono; debugUIEnabled: false;"
+  >
+    <a-marker preset="hiro">
+      <!-- Simple placeholder robot model (replace with your glTF) -->
+      <a-entity position="0 0 0">
+        <!-- Base -->
+        <a-cylinder id="base" position="0 0 0" rotation="0 0 0" radius="0.5" height="0.1" color="#607D8B"></a-cylinder>
+        <!-- Shoulder link -->
+        <a-box id="link1" position="0 0.25 0" depth="0.1" height="0.5" width="0.1" color="#8BC34A"></a-box>
+        <!-- Elbow link -->
+        <a-box id="link2" position="0 0.55 0.15" depth="0.1" height="0.4" width="0.1" color="#FFC107"></a-box>
+        <!-- Wrist links -->
+        <a-box id="link3" position="0 0.8 0.25" depth="0.08" height="0.3" width="0.08" color="#03A9F4"></a-box>
+        <!-- Gripper (very simple) -->
+        <a-box id="gripL" position="-0.04 0.95 0.32" depth="0.02" height="0.08" width="0.02" color="#E91E63"></a-box>
+        <a-box id="gripR" position="0.04 0.95 0.32" depth="0.02" height="0.08" width="0.02" color="#E91E63"></a-box>
+      </a-entity>
+    </a-marker>
+    <a-entity camera></a-entity>
+  </a-scene>
+
+  <!-- Control Panel -->
+  <div class="panel">
+    <div class="row"><label>Base</label><input type="range" min="0" max="180" value="90" id="j1"><span id="v1">90°</span></div>
+    <div class="row"><label>Shoulder</label><input type="range" min="0" max="180" value="90" id="j2"><span id="v2">90°</span></div>
+    <div class="row"><label>Elbow</label><input type="range" min="0" max="180" value="90" id="j3"><span id="v3">90°</span></div>
+    <div class="row"><label>Wrist Pitch</label><input type="range" min="0" max="180" value="90" id="j4"><span id="v4">90°</span></div>
+    <div class="row"><label>Wrist Yaw</label><input type="range" min="0" max="180" value="90" id="j5"><span id="v5">90°</span></div>
+    <div class="row"><label>Gripper</label><input type="range" min="0" max="100" value="50" id="j6"><span id="v6">50%</span></div>
+  </div>
+
+  <script>
+    // --- Config ---
+    const key = 'esp32-ip';
+    const statusEl = document.getElementById('status');
+    const ipInput = document.getElementById('espIp');
+    const saveBtn = document.getElementById('saveIp');
+
+    // Load saved IP
+    ipInput.value = localStorage.getItem(key) || '';
+    function espURL() {
+      const ip = ipInput.value.trim();
+      return ip ? `http://${ip}` : '';
+    }
+
+    // Debounce helper to avoid flooding requests while sliding
+    function debounce(fn, ms) {
+      let t; return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
+    }
+
+    // Update virtual model pose (very simple demo rotations)
+    function setVirtualPose(j, angle) {
+      // Map each joint to a primitive rotation; replace with your glTF node control if needed
+      const deg = angle;
+      if (j === 1) document.getElementById('base').setAttribute('rotation', `0 ${deg} 0`);
+      if (j === 2) document.getElementById('link1').setAttribute('rotation', `${deg-90} 0 0`);
+      if (j === 3) document.getElementById('link2').setAttribute('rotation', `${deg-90} 0 0`);
+      if (j === 4) document.getElementById('link3').setAttribute('rotation', `${deg-90} 0 0`);
+      if (j === 5) document.getElementById('link3').setAttribute('rotation', `${document.getElementById('link3').getAttribute('rotation').x} ${deg-90} 0`);
+      if (j === 6) {
+        const spread = (angle - 50) / 500; // tiny visual open/close
+        document.getElementById('gripL').setAttribute('position', `${-0.04 - spread} 0.95 0.32`);
+        document.getElementById('gripR').setAttribute('position', `${0.04 + spread} 0.95 0.32`);
+      }
+    }
+
+    // Send command to ESP32 over HTTP
+    async function sendJoint(joint, angle) {
+      const base = espURL();
+      if (!base) { statusEl.textContent = 'set ESP32 IP'; return; }
+      try {
+        statusEl.textContent = 'sending…';
+        // GET endpoint: /move?joint=<1..6>&angle=<0..180>
+        const url = `${base}/move?joint=${joint}&angle=${angle}`;
+        const res = await fetch(url, { method: 'GET' });
+        statusEl.textContent = res.ok ? 'ok' : `error ${res.status}`;
+      } catch (e) {
+        statusEl.textContent = 'network error';
+      }
+    }
+    const sendJointDebounced = debounce(sendJoint, 120); // ~8 req/sec max
+
+    // Hook sliders
+    for (let i=1; i<=6; i++) {
+      const slider = document.getElementById('j'+i);
+      const val = document.getElementById('v'+i);
+      slider.addEventListener('input', e => {
+        const a = +e.target.value;
+        val.textContent = i===6 ? `${a}%` : `${a}°`;
+        setVirtualPose(i, a);
+        sendJointDebounced(i, a);
+      });
+    }
+
+    saveBtn.onclick = () => {
+      localStorage.setItem(key, ipInput.value.trim());
+      statusEl.textContent = 'IP saved';
+    };
+  </script>
+</body>
+</html>
